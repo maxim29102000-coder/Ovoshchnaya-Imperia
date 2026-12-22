@@ -3,14 +3,15 @@ name: Build Ovoshchnaya Imperia Godot APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Java
@@ -19,13 +20,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android components
+      - name: Configure Android SDK
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;23.2.8568313"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;23.2.8568313"
 
       - name: Download Godot
         run: |
@@ -46,12 +59,24 @@ jobs:
         run: |
           mkdir -p godot_project
           unzip -q Ovoshchnaya_Imperia_Godot_Project.zip -d godot_project
-          echo "PROJECT_DIR=godot_project/Ovoshchnaya_Imperia_Godot" >> $GITHUB_ENV
+
+          PROJECT_FILE=$(find godot_project -name project.godot -type f | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "ERROR: project.godot not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+
+          echo "Game project found: $PROJECT_DIR"
 
       - name: Configure Android export
         run: |
-          mkdir -p build
-          cat > export_presets.cfg <<'EOF'
+          mkdir -p "$PROJECT_DIR/build"
+
+          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
           [preset.0]
           name="Android"
           platform="Android"
@@ -68,17 +93,46 @@ jobs:
           architectures/arm64-v8a=true
           architectures/x86=false
           architectures/x86_64=false
+          gradle_build/use_gradle_build=false
           package/unique_name="org.godotengine.ovoshchnayaimperia"
           package/name="Ovoshchnaya Imperia"
           version/code=1
           version/name="1.0"
           EOF
 
+      - name: Configure Godot Android settings
+        run: |
+          mkdir -p ~/.config/godot
+
+          cat > ~/.config/godot/editor_settings-4.3.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
       - name: Import game
-        run: godot --headless --editor --path "$PROJECT_DIR" --quit
+        run: |
+          godot --headless --editor --path "$PROJECT_DIR" --quit
 
       - name: Build Android APK
-        run: godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
+        run: |
+          mkdir -p build
+
+          godot --headless \
+            --path "$PROJECT_DIR" \
+            --export-debug "Android" \
+            "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
+
+      - name: Check APK
+        run: |
+          if [ ! -f build/OvoshchnayaImperia.apk ]; then
+            echo "ERROR: APK was not created"
+            exit 1
+          fi
+
+          ls -lh build/OvoshchnayaImperia.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
