@@ -15,7 +15,7 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
-      - name: Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Java
@@ -27,16 +27,14 @@ jobs:
       - name: Install Android SDK
         run: |
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          echo "SDKMANAGER=$SDKMANAGER"
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/cmdline-tools/16.0/bin" >> $GITHUB_PATH
+          echo "Using SDK Manager: $SDKMANAGER"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;23.2.8568313"
-
-      - name: Start ADB
-        run: |
-          adb start-server
-          adb devices
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;23.2.8568313"
 
       - name: Download Godot
         run: |
@@ -44,6 +42,7 @@ jobs:
           unzip -q Godot_v4.3-stable_linux.x86_64.zip
           chmod +x Godot_v4.3-stable_linux.x86_64
           sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
 
       - name: Download Android Export Templates
         run: |
@@ -57,17 +56,17 @@ jobs:
         run: |
           mkdir -p godot_project
           unzip -q Ovoshchnaya_Imperia_Godot_Project.zip -d godot_project
-          echo "PROJECT_DIR=$GITHUB_WORKSPACE/godot_project/Ovoshchnaya_Imperia_Godot" >> $GITHUB_ENV
-          ls -la godot_project/Ovoshchnaya_Imperia_Godot
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/godot_project/Ovoshchnaya_Imperia_Godot" >> "$GITHUB_ENV"
+          test -f godot_project/Ovoshchnaya_Imperia_Godot/project.godot
 
       - name: Configure Android export
         run: |
-          mkdir -p "$PROJECT_DIR/build"
-          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
+          mkdir -p "$GITHUB_WORKSPACE/godot_project/Ovoshchnaya_Imperia_Godot/build"
+          cat > "$GITHUB_WORKSPACE/godot_project/Ovoshchnaya_Imperia_Godot/export_presets.cfg" <<'EOF'
           [preset.0]
           name="Android"
           platform="Android"
-          runnable=true
+          runnable=false
           export_filter="all_resources"
           include_filter=""
           exclude_filter=""
@@ -105,12 +104,14 @@ jobs:
       - name: Build Android APK
         run: |
           mkdir -p "$GITHUB_WORKSPACE/build"
-          godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
+          godot --headless --path "$PROJECT_DIR" \
+            --export-debug "Android" \
+            "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
 
       - name: Check APK
         run: |
-          ls -lh "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
           test -s "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
+          ls -lh "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
