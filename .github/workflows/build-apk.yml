@@ -1,4 +1,5 @@
-name: Build Ovoshchnaya Imperia Android APK (Godot 4.3)
+```yaml
+name: Build Ovoshchnaya Imperia Android APK
 
 on:
   workflow_dispatch:
@@ -15,6 +16,11 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
 
+    env:
+      GODOT_VERSION: '4.3'
+      ANDROID_HOME: ${{ runner.temp }}/android-sdk
+      ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,162 +31,191 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-            - name: Find or extract Godot project
+      - name: Find and extract Godot project
         shell: bash
         run: |
-          set -euxo pipefail
-
-          echo "=== FILES IN REPOSITORY ==="
-          find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -print
+          set -euo pipefail
 
           PROJECT_FILE="$(find "$GITHUB_WORKSPACE" -type f -name project.godot -print -quit || true)"
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "Searching ZIP archives..."
-            mkdir -p "$RUNNER_TEMP/game-source"
-            FOUND=0
+          if [ -n "$PROJECT_FILE" ]; then
+            PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          else
+            ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*Godot*Project*.zip' -print -quit || true)"
 
-            for ZIP in "$GITHUB_WORKSPACE"/*.zip; do
-              [ -f "$ZIP" ] || continue
-              if unzip -Z1 "$ZIP" | grep -qE '(^|/)project\.godot$'; then
-                unzip -oq "$ZIP" -d "$RUNNER_TEMP/game-source"
-                FOUND=1
-                break
-              fi
-            done
+            if [ -z "$ZIP_FILE" ]; then
+              ZIP_FILE="$(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*Fixed_Project*.zip' -print -quit || true)"
+            fi
 
-            if [ "$FOUND" -eq 0 ]; then
-              echo "ERROR: No Godot project found."
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: Godot project ZIP not found."
+              find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -print
               exit 1
             fi
 
-            PROJECT_FILE="$(find "$RUNNER_TEMP/game-source" -type f -name project.godot -print -quit)"
+            mkdir -p "$RUNNER_TEMP/game-source"
+            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/game-source"
+
+            PROJECT_FILE="$(find "$RUNNER_TEMP/game-source" -type f -name project.godot -print -quit || true)"
+
+            if [ -z "$PROJECT_FILE" ]; then
+              echo "ERROR: ZIP does not contain project.godot."
+              exit 1
+            fi
+
+            PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           fi
 
-          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "=== CHECKING PROJECT FILES ==="
-          for FILE in project.godot scenes/main.tscn scripts/game.gd export_presets.cfg; do
-            if [ -f "$PROJECT_DIR/$FILE" ]; then
-              echo "OK: $FILE"
-            else
-              echo "MISSING: $FILE"
-              find "$PROJECT_DIR" -maxdepth 4 -type f -print
+          for FILE in project.godot scenes/main.tscn scripts/game.gd; do
+            if [ ! -f "$PROJECT_DIR/$FILE" ]; then
+              echo "ERROR: Missing file: $FILE"
               exit 1
             fi
           done
 
-          echo "=== GODOT PROJECT FOUND SUCCESSFULLY ==="
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Godot project found: $PROJECT_DIR"
+
       - name: Install Android SDK command-line tools
         shell: bash
         run: |
           set -euo pipefail
 
-          SDK_ROOT="$RUNNER_TEMP/android-sdk"
-          mkdir -p "$SDK_ROOT/cmdline-tools"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
           cd "$RUNNER_TEMP"
 
           curl -fL --retry 5 --retry-delay 3 \
-            "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
-            -o android-commandline-tools.zip
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \
+            -o commandline-tools.zip
 
           mkdir -p android-cli-unpack
-          unzip -q android-commandline-tools.zip -d android-cli-unpack
-          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
-          cp -a android-cli-unpack/cmdline-tools/. "$SDK_ROOT/cmdline-tools/latest/"
+          unzip -q commandline-tools.zip -d android-cli-unpack
 
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          mv android-cli-unpack/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
 
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          chmod +x "$SDKMANAGER"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          test -x "$SDKMANAGER"
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
-            "cmdline-tools;latest" \
-            "cmake;3.10.2.4988404" \
             "ndk;23.2.8568313"
 
-          test -x "$SDK_ROOT/platform-tools/adb"
-          test -d "$SDK_ROOT/platforms/android-34"
-          test -d "$SDK_ROOT/build-tools/34.0.0"
-          test -d "$SDK_ROOT/cmake/3.10.2.4988404"
-          test -d "$SDK_ROOT/ndk/23.2.8568313"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
 
-      - name: Download Godot 4.3 and Android export templates
+      - name: Install Godot and Android export templates
         shell: bash
         run: |
           set -euo pipefail
+
           cd "$RUNNER_TEMP"
 
           curl -fL --retry 5 --retry-delay 3 \
-            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip" \
-            -o godot-linux.zip
-          unzip -oq godot-linux.zip
-          chmod +x Godot_v4.3-stable_linux.x86_64
-          sudo install -m 0755 Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" \
+            -o godot.zip
+
+          unzip -q godot.zip
+
+          chmod +x "Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+
+          sudo install "Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
 
           curl -fL --retry 5 --retry-delay 3 \
-            "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz" \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" \
             -o godot-templates.tpz
-          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-          mkdir -p "$RUNNER_TEMP/godot-template-unpack"
-          unzip -oq godot-templates.tpz -d "$RUNNER_TEMP/godot-template-unpack"
-          cp -a "$RUNNER_TEMP/godot-template-unpack/templates/." \
-            "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+          mkdir -p "$RUNNER_TEMP/godot-templates"
+          unzip -q godot-templates.tpz -d "$RUNNER_TEMP/godot-templates"
+
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+
+          mkdir -p "$TEMPLATE_DIR"
+          cp -a "$RUNNER_TEMP/godot-templates/templates/." "$TEMPLATE_DIR/"
 
           godot --version
+          test -f "$TEMPLATE_DIR/android_debug.apk"
 
-      - name: Configure Godot Android paths
+      - name: Create Android export preset
         shell: bash
         run: |
           set -euo pipefail
+
+          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
+          [preset.0]
+
+          name="Android"
+          platform="Android"
+          runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path=""
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+          encryption_key=""
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          gradle_build/export_format=0
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          package/unique_name="org.godotengine.ovoshchnayaimperia"
+          package/name="Ovoshchnaya Imperia"
+          version/code=1
+          version/name="1.0"
+          screen/immersive_mode=true
+          permissions/internet=true
+          EOF
+
+          test -s "$PROJECT_DIR/export_presets.cfg"
+
+      - name: Configure Android paths
+        shell: bash
+        run: |
+          set -euo pipefail
+
           mkdir -p "$HOME/.config/godot"
-          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+
+          cat > "$HOME/.config/godot/editor_settings-${GODOT_VERSION}.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
-          mkdir -p "$GITHUB_WORKSPACE/build"
 
-      - name: Enable Android texture compression
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Godot 4.3 Android export requires ETC2/ASTC texture import.
-          # The headless exporter may report only a blank configuration error when this is disabled.
-          if ! grep -q '^textures/vram_compression/import_etc2_astc=' "$PROJECT_DIR/project.godot"; then
-            if ! grep -q '^\[rendering\]' "$PROJECT_DIR/project.godot"; then
-              printf '\n[rendering]\n' >> "$PROJECT_DIR/project.godot"
-            fi
-            printf 'textures/vram_compression/import_etc2_astc=true\n' >> "$PROJECT_DIR/project.godot"
-          else
-            sed -i 's/^textures\/vram_compression\/import_etc2_astc=.*/textures\/vram_compression\/import_etc2_astc=true/' "$PROJECT_DIR/project.godot"
-          fi
-          echo "Android ETC2/ASTC texture compression enabled."
-          grep -n 'import_etc2_astc' "$PROJECT_DIR/project.godot"
+          mkdir -p "$GITHUB_WORKSPACE/build"
 
       - name: Import Godot project
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --editor --path "$PROJECT_DIR" --import --quit
+
+          godot --headless --editor \
+            --path "$PROJECT_DIR" \
+            --import --quit
 
       - name: Export Android APK
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --verbose --path "$PROJECT_DIR" \
+
+          godot --headless \
+            --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
 
@@ -188,12 +223,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           APK="$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
-          test -s "$APK"
+
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK was not created."
+            exit 1
+          fi
+
           unzip -t "$APK" >/dev/null
-          unzip -l "$APK" | grep -q 'AndroidManifest.xml'
-          echo "APK successfully created:"
-          ls -lh "$APK"
+          unzip -l "$APK" | grep -q "AndroidManifest.xml"
+
+          echo "APK successfully created!"
+          du -h "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -202,3 +244,4 @@ jobs:
           path: build/OvoshchnayaImperia.apk
           if-no-files-found: error
           retention-days: 14
+```
