@@ -25,47 +25,54 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Find or extract Godot project
+            - name: Find or extract Godot project
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
+
+          echo "=== FILES IN REPOSITORY ==="
+          find "$GITHUB_WORKSPACE" -maxdepth 5 -type f -print
 
           PROJECT_FILE="$(find "$GITHUB_WORKSPACE" -type f -name project.godot -print -quit || true)"
 
           if [ -z "$PROJECT_FILE" ]; then
-            ZIP_FILE=""
-            for candidate in "$GITHUB_WORKSPACE"/*.zip; do
-              [ -f "$candidate" ] || continue
-              if unzip -Z1 "$candidate" | grep -qE '(^|/)project\.godot$'; then
-                ZIP_FILE="$candidate"
+            echo "Searching ZIP archives..."
+            mkdir -p "$RUNNER_TEMP/game-source"
+            FOUND=0
+
+            for ZIP in "$GITHUB_WORKSPACE"/*.zip; do
+              [ -f "$ZIP" ] || continue
+              if unzip -Z1 "$ZIP" | grep -qE '(^|/)project\.godot$'; then
+                unzip -oq "$ZIP" -d "$RUNNER_TEMP/game-source"
+                FOUND=1
                 break
               fi
             done
 
-            if [ -z "$ZIP_FILE" ]; then
-              echo "ERROR: No project.godot and no ZIP containing project.godot were found."
-              find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -print
+            if [ "$FOUND" -eq 0 ]; then
+              echo "ERROR: No Godot project found."
               exit 1
             fi
 
-            mkdir -p "$RUNNER_TEMP/game-source"
-            unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/game-source"
             PROJECT_FILE="$(find "$RUNNER_TEMP/game-source" -type f -name project.godot -print -quit)"
           fi
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: project.godot was not found after extraction."
-            exit 1
-          fi
-
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Godot project: $PROJECT_DIR"
 
-          test -f "$PROJECT_DIR/scenes/main.tscn"
-          test -f "$PROJECT_DIR/scripts/game.gd"
-          test -f "$PROJECT_DIR/export_presets.cfg"
+          echo "=== CHECKING PROJECT FILES ==="
+          for FILE in project.godot scenes/main.tscn scripts/game.gd export_presets.cfg; do
+            if [ -f "$PROJECT_DIR/$FILE" ]; then
+              echo "OK: $FILE"
+            else
+              echo "MISSING: $FILE"
+              find "$PROJECT_DIR" -maxdepth 4 -type f -print
+              exit 1
+            fi
+          done
 
+          echo "=== GODOT PROJECT FOUND SUCCESSFULLY ==="
       - name: Install Android SDK command-line tools
         shell: bash
         run: |
