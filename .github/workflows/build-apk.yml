@@ -1,4 +1,4 @@
-name: Build Ovoshchnaya Imperia Android APK
+name: Build Ovoshchnaya Imperia Android APK (Godot 4.3)
 
 on:
   workflow_dispatch:
@@ -98,11 +98,14 @@ jobs:
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
+            "cmdline-tools;latest" \
+            "cmake;3.10.2.4988404" \
             "ndk;23.2.8568313"
 
           test -x "$SDK_ROOT/platform-tools/adb"
           test -d "$SDK_ROOT/platforms/android-34"
           test -d "$SDK_ROOT/build-tools/34.0.0"
+          test -d "$SDK_ROOT/cmake/3.10.2.4988404"
           test -d "$SDK_ROOT/ndk/23.2.8568313"
 
       - name: Download Godot 4.3 and Android export templates
@@ -143,6 +146,23 @@ jobs:
           EOF
           mkdir -p "$GITHUB_WORKSPACE/build"
 
+      - name: Enable Android texture compression
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Godot 4.3 Android export requires ETC2/ASTC texture import.
+          # The headless exporter may report only a blank configuration error when this is disabled.
+          if ! grep -q '^textures/vram_compression/import_etc2_astc=' "$PROJECT_DIR/project.godot"; then
+            if ! grep -q '^\[rendering\]' "$PROJECT_DIR/project.godot"; then
+              printf '\n[rendering]\n' >> "$PROJECT_DIR/project.godot"
+            fi
+            printf 'textures/vram_compression/import_etc2_astc=true\n' >> "$PROJECT_DIR/project.godot"
+          else
+            sed -i 's/^textures\/vram_compression\/import_etc2_astc=.*/textures\/vram_compression\/import_etc2_astc=true/' "$PROJECT_DIR/project.godot"
+          fi
+          echo "Android ETC2/ASTC texture compression enabled."
+          grep -n 'import_etc2_astc' "$PROJECT_DIR/project.godot"
+
       - name: Import Godot project
         shell: bash
         run: |
@@ -153,7 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          godot --headless --path "$PROJECT_DIR" \
+          godot --headless --verbose --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$GITHUB_WORKSPACE/build/OvoshchnayaImperia.apk"
 
