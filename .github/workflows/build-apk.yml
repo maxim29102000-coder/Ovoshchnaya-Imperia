@@ -1,40 +1,40 @@
-name: Build Ovoshchnaya Imperia APK
+name: Build Ovoshchnaya Imperia Godot APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3.0
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract Android project
+      - name: Extract Godot project
         run: |
-          unzip -o Ovoshchnaya_Imperia_Android_Project.zip
-          
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+          unzip -o Ovoshchnaya_Imperia_Godot_Project.zip
+          mv Ovoshchnaya_Imperia_Godot/* .
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Build APK
+      - name: Prepare Android export
         run: |
-          cd OvoshchnayaImperiaAndroid
-          gradle assembleDebug
+          mkdir -p build
+          mkdir -p ~/.config/godot
 
-      - name: Upload APK
+      - name: Build project
+        run: |
+          godot --headless --editor --path . --quit
+
+      - name: Upload project
         uses: actions/upload-artifact@v4
         with:
-          name: Ovoshchnaya-Imperia-APK
-          path: OvoshchnayaImperiaAndroid/app/build/outputs/apk/debug/app-debug.apk
+          name: Ovoshchnaya-Imperia-Godot-Project
+          path: |
+            project.godot
+            scripts/
+            scenes/
+            README.md
