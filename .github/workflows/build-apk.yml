@@ -1,4 +1,4 @@
-name: Build Ovoshchnaya Imperia Godot APK
+name: Build Ovoshchnaya Imperia Android APK
 
 on:
   workflow_dispatch:
@@ -8,32 +8,86 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.3
 
     steps:
-      - name: Checkout
+      - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Extract Godot project
-        run: |
-          unzip -o Ovoshchnaya_Imperia_Godot_Project.zip
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - name: Prepare Android export
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android components
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;23.2.8568313" "cmake;3.10.2"
+
+      - name: Download Godot 4.3
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip
+          chmod +x Godot_v4.3-stable_linux.x86_64
+          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+
+      - name: Download Android Export Templates
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          mkdir templates_tmp
+          unzip -q Godot_v4.3-stable_export_templates.tpz -d templates_tmp
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          cp -r templates_tmp/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Extract game project
+        run: |
+          mkdir godot_project
+          unzip -q Ovoshchnaya_Imperia_Godot_Project.zip -d godot_project
+          cp -a godot_project/. .
+
+      - name: Configure Android export
         run: |
           mkdir -p build
-          mkdir -p ~/.config/godot
+          cat > export_presets.cfg <<'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="build/OvoshchnayaImperia.apk"
 
-      - name: Build project
+          [preset.0.options]
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          package/unique_name="org.godotengine.ovoshchnayaimperia"
+          package/name="Ovoshchnaya Imperia"
+          version/code=1
+          version/name="1.0"
+          EOF
+
+      - name: Configure Android environment
         run: |
-          godot --headless --editor --path . --quit
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
 
-      - name: Upload project
+      - name: Import game
+        run: godot --headless --editor --path . --quit
+
+      - name: Build Android APK
+        run: godot --headless --path . --export-debug "Android" build/OvoshchnayaImperia.apk
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Ovoshchnaya-Imperia-Godot-Project
-          path: |
-            project.godot
-            scripts/
-            scenes/
-            README.md
+          name: Ovoshchnaya-Imperia-APK
+          path: build/OvoshchnayaImperia.apk
