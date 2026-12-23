@@ -59,11 +59,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE="$GITHUB_WORKSPACE/Ovoshchnaya_Imperia_3D_FirstPerson_VisualUpgrade.zip"
+          ARCHIVE="$GITHUB_WORKSPACE/Ovoshchnaya_Imperia_3D_FirstPerson_Hotfix.zip"
           test -f "$ARCHIVE" || { echo "Missing exact game archive: $ARCHIVE"; exit 1; }
           mkdir -p "$RUNNER_TEMP/game"
           unzip -oq "$ARCHIVE" -d "$RUNNER_TEMP/game"
-          echo "Extracted the requested first-person edition:"
+          echo "Extracted the exact Hotfix edition:"
           find "$RUNNER_TEMP/game" -maxdepth 5 -type f | head -180
 
       - name: Locate Godot project
