@@ -3,15 +3,14 @@ name: Build Ovoshchnaya Imperia Android APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [ main ]
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build Android APK
+  build-android:
+    name: Import, test and export Android APK
     runs-on: ubuntu-22.04
     timeout-minutes: 45
 
@@ -26,77 +25,77 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK components
         shell: bash
         run: |
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          set -euxo pipefail
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+          yes | sdkmanager --licenses >/dev/null || true
 
-      - name: Install Godot 4.3
+      - name: Install Godot 4.3 and export templates
         shell: bash
         run: |
-          set -euo pipefail
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          unzip -q Godot_v4.3-stable_linux.x86_64.zip
-          chmod +x Godot_v4.3-stable_linux.x86_64
-          sudo mv Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          set -euxo pipefail
+          GODOT_VERSION="4.3-stable"
+          wget --retry-connrefused --waitretry=2 --tries=5 -O godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip
+          sudo install -m 0755 Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
+          wget --retry-connrefused --waitretry=2 --tries=5 -O templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          unzip -q templates.tpz -d "$RUNNER_TEMP/godot-templates"
+          cp -a "$RUNNER_TEMP/godot-templates/templates/." \
+            "$HOME/.local/share/godot/export_templates/4.3.stable/"
           godot --version
 
-      - name: Install Godot Android export templates
+      - name: Locate Godot project
+        id: project
         shell: bash
         run: |
           set -euo pipefail
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-          unzip -q Godot_v4.3-stable_export_templates.tpz -d "$RUNNER_TEMP/godot-templates"
-          cp -a "$RUNNER_TEMP/godot-templates/templates/." "$HOME/.local/share/godot/export_templates/4.3.stable/"
-
-      - name: Find or extract Godot project
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PROJECT_FILE="$(find "$GITHUB_WORKSPACE" -type f -name project.godot -print -quit)"
-
+          PROJECT_FILE="$(find "$GITHUB_WORKSPACE" -type f -name project.godot \
+            -not -path '*/.godot/*' -print -quit)"
           if [ -z "$PROJECT_FILE" ]; then
-            mkdir -p "$RUNNER_TEMP/godot-source"
-            FOUND_ARCHIVE="false"
-
-            while IFS= read -r -d '' archive; do
-              if unzip -Z1 "$archive" | grep -Eq '(^|/)project\.godot$'; then
-                echo "Extracting Godot project from: $archive"
-                unzip -oq "$archive" -d "$RUNNER_TEMP/godot-source"
-                FOUND_ARCHIVE="true"
-                break
-              fi
-            done < <(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*.zip' -print0)
-
-            if [ "$FOUND_ARCHIVE" != "true" ]; then
-              echo "ERROR: No project.godot found in repository or ZIP archives."
-              echo "Repository files:"
-              find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -print
-              exit 1
-            fi
-
-            PROJECT_FILE="$(find "$RUNNER_TEMP/godot-source" -type f -name project.godot -print -quit)"
-          fi
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: ZIP was extracted but project.godot is still missing."
+            echo "ERROR: project.godot was not found. Extract the game project into the repository."
+            find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -print | head -200
             exit 1
           fi
-
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found Godot project: $PROJECT_FILE"
+          echo "Godot project: $PROJECT_DIR"
+
+      - name: Configure Godot Android SDK paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          EOF
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Create Android export preset
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$PROJECT_DIR/build"
-          cat > "$PROJECT_DIR/export_presets.cfg" <<'PRESET'
+          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
           [preset.0]
           name="Android"
           platform="Android"
@@ -127,36 +126,50 @@ jobs:
           package/name="Ovoshchnaya Imperia"
           package/signed=true
           screen/immersive_mode=true
-          PRESET
+          keystore/debug="$RUNNER_TEMP/debug.keystore"
+          keystore/debug_user="androiddebugkey"
+          keystore/debug_password="android"
+          EOF
+          mkdir -p "$PROJECT_DIR/build"
 
-      - name: Configure Android SDK environment
+      - name: Import Godot project and check scripts
         shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          set -o pipefail
+          godot --headless --editor --path "$PROJECT_DIR" --quit 2>&1 | tee godot-import.log
 
-      - name: Import Godot project
+      - name: Launch main scene headlessly
         shell: bash
         run: |
-          set -euo pipefail
-          godot --headless --editor --path "$PROJECT_DIR" --quit
+          set -o pipefail
+          godot --headless --path "$PROJECT_DIR" --quit-after 5 2>&1 | tee godot-runtime.log
 
       - name: Export Android APK
         shell: bash
         run: |
-          set -euo pipefail
-          godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/OvoshchnayaImperia.apk"
+          set -o pipefail
+          godot --headless --verbose --path "$PROJECT_DIR" \
+            --export-debug "Android" "$PROJECT_DIR/build/OvoshchnayaImperia.apk" \
+            2>&1 | tee godot-export.log
 
       - name: Verify APK
         shell: bash
         run: |
           set -euo pipefail
-          test -s "$PROJECT_DIR/build/OvoshchnayaImperia.apk"
-          ls -lh "$PROJECT_DIR/build/OvoshchnayaImperia.apk"
+          APK="$PROJECT_DIR/build/OvoshchnayaImperia.apk"
+          test -s "$APK"
+          file "$APK"
+          ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload APK and diagnostic logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Ovoshchnaya-Imperia-APK
-          path: ${{ env.PROJECT_DIR }}/build/OvoshchnayaImperia.apk
-          if-no-files-found: error
+          name: Ovoshchnaya-Imperia-Android
+          path: |
+            ${{ steps.project.outputs.project_dir }}/build/OvoshchnayaImperia.apk
+            godot-import.log
+            godot-runtime.log
+            godot-export.log
+          if-no-files-found: warn
+          retention-days: 14
