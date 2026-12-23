@@ -55,27 +55,16 @@ jobs:
             "$HOME/.local/share/godot/export_templates/4.3.stable/"
           godot --version
 
-      - name: Extract game project
+      - name: Extract exact first-person game project
         shell: bash
         run: |
           set -euo pipefail
+          ARCHIVE="$GITHUB_WORKSPACE/Ovoshchnaya_Imperia_3D_FirstPerson_VisualUpgrade.zip"
+          test -f "$ARCHIVE" || { echo "Missing exact game archive: $ARCHIVE"; exit 1; }
           mkdir -p "$RUNNER_TEMP/game"
-          FOUND=0
-          while IFS= read -r -d '' archive; do
-            echo "Checking archive: $archive"
-            if unzip -Z1 "$archive" | grep -Eq '(^|/)project\.godot$'; then
-              unzip -oq "$archive" -d "$RUNNER_TEMP/game"
-              FOUND=1
-              break
-            fi
-          done < <(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*.zip' \
-            -not -path '*/.git/*' -print0)
-          if [ "$FOUND" -ne 1 ]; then
-            echo "ERROR: No ZIP containing project.godot was found."
-            find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -not -path '*/.git/*' -print
-            exit 1
-          fi
-          find "$RUNNER_TEMP/game" -maxdepth 4 -type f | head -150
+          unzip -oq "$ARCHIVE" -d "$RUNNER_TEMP/game"
+          echo "Extracted the requested first-person edition:"
+          find "$RUNNER_TEMP/game" -maxdepth 5 -type f | head -180
 
       - name: Locate Godot project
         id: project
@@ -189,6 +178,7 @@ jobs:
           package/name="Ovoshchnaya Imperia"
           package/signed=true
           screen/immersive_mode=true
+          screen/orientation=1
           keystore/debug="$RUNNER_TEMP/debug.keystore"
           keystore/debug_user="androiddebugkey"
           keystore/debug_password="android"
@@ -200,12 +190,18 @@ jobs:
         run: |
           set -o pipefail
           godot --headless --editor --path "$PROJECT_DIR" --quit 2>&1 | tee godot-import.log
+          if grep -Eiq 'SCRIPT ERROR|Parse Error|Failed to load script' godot-import.log; then
+            echo "Godot import reported script errors."; exit 1;
+          fi
 
       - name: Launch main scene headlessly
         shell: bash
         run: |
           set -o pipefail
           godot --headless --path "$PROJECT_DIR" --quit-after 5 2>&1 | tee godot-runtime.log
+          if grep -Eiq 'SCRIPT ERROR|Parse Error|Failed to load script' godot-runtime.log; then
+            echo "Godot runtime reported script errors."; exit 1;
+          fi
 
       - name: Export Android APK
         shell: bash
