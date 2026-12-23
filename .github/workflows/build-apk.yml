@@ -46,6 +46,7 @@ jobs:
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
           unzip -q godot.zip
           sudo install -m 0755 "Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
+
           wget --retry-connrefused --waitretry=2 --tries=5 -O templates.tpz \
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
           mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
@@ -74,8 +75,7 @@ jobs:
             find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -not -path '*/.git/*' -print
             exit 1
           fi
-          echo "Extracted files:"
-          find "$RUNNER_TEMP/game" -maxdepth 5 -type f | head -150
+          find "$RUNNER_TEMP/game" -maxdepth 4 -type f | head -150
 
       - name: Locate Godot project
         id: project
@@ -85,7 +85,7 @@ jobs:
           PROJECT_FILE="$(find "$RUNNER_TEMP/game" -type f -name project.godot \
             -not -path '*/.godot/*' -print -quit)"
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: project.godot was not found inside the extracted game folder."
+            echo "ERROR: project.godot was not found inside extracted game folder."
             find "$RUNNER_TEMP/game" -maxdepth 6 -type f -print | head -200
             exit 1
           fi
@@ -94,18 +94,58 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Found Godot project: $PROJECT_DIR"
 
+      # Godot 4.3 headless Android export can report a blank configuration
+      # error when ETC2/ASTC texture import is disabled. Force it on.
+      - name: Enable ETC2 ASTC texture import for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "$PROJECT_DIR/project.godot" <<'PY'
+          import sys
+          from pathlib import Path
+
+          path = Path(sys.argv[1])
+          text = path.read_text(encoding="utf-8")
+          section = "[rendering]"
+          key = "textures/vram_compression/import_etc2_astc"
+          lines = text.splitlines()
+
+          section_start = next((i for i, line in enumerate(lines) if line.strip() == section), None)
+          if section_start is None:
+              lines.extend(["", section, f'{key}=true'])
+          else:
+              section_end = next(
+                  (i for i in range(section_start + 1, len(lines))
+                   if lines[i].lstrip().startswith("[")),
+                  len(lines)
+              )
+              existing = next(
+                  (i for i in range(section_start + 1, section_end)
+                   if lines[i].strip().startswith(key + "=")),
+                  None
+              )
+              if existing is None:
+                  lines.insert(section_end, f'{key}=true')
+              else:
+                  lines[existing] = f'{key}=true'
+
+          path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(f"Enabled {key}=true in {path}")
+          PY
+          grep -n -A12 '^\[rendering\]' "$PROJECT_DIR/project.godot" || true
+
       - name: Configure Godot Android SDK paths and debug keystore
         shell: bash
         run: |
           set -euxo pipefail
           mkdir -p "$HOME/.config/godot"
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF2
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/android_sdk_path = "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           export/android/java_sdk_path = "${JAVA_HOME}"
-          EOF2
+          EOF
           keytool -genkeypair -v \
             -keystore "$RUNNER_TEMP/debug.keystore" \
             -storepass android \
@@ -118,7 +158,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF2
+          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
           [preset.0]
           name="Android"
           platform="Android"
@@ -152,7 +192,7 @@ jobs:
           keystore/debug="$RUNNER_TEMP/debug.keystore"
           keystore/debug_user="androiddebugkey"
           keystore/debug_password="android"
-          EOF2
+          EOF
           mkdir -p "$PROJECT_DIR/build"
 
       - name: Import Godot project and check scripts
