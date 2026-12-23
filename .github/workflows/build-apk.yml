@@ -54,7 +54,26 @@ jobs:
           cp -a "$RUNNER_TEMP/godot-templates/templates/." \
             "$HOME/.local/share/godot/export_templates/4.3.stable/"
           godot --version
+      - name: Extract game project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/game"
+          FOUND=0
 
+          while IFS= read -r -d '' archive; do
+            echo "Checking: $archive"
+            if unzip -Z1 "$archive" | grep -q 'project.godot$'; then
+              unzip -oq "$archive" -d "$RUNNER_TEMP/game"
+              FOUND=1
+              break
+            fi
+          done < <(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*.zip' -print0)
+
+          if [ "$FOUND" -ne 1 ]; then
+            echo "ERROR: ZIP containing project.godot not found"
+            exit 1
+          fi
       - name: Locate Godot project
         id: project
         shell: bash
