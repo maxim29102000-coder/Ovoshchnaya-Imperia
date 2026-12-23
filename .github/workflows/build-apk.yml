@@ -24,21 +24,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # IMPORTANT: v4 no longer requests the removed Android SDK "tools" package.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      - name: Accept Android SDK licenses and install components
+      - name: Install Android SDK components
         shell: bash
         run: |
           set -euxo pipefail
-          SDKMANAGER="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager)"
-          fi
-          echo "Using sdkmanager: $SDKMANAGER"
-          "$SDKMANAGER" --sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}" --licenses < <(yes) || true
-          "$SDKMANAGER" --sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}" --install \
-            "platform-tools" \
+          sdkmanager --install \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
@@ -50,7 +46,7 @@ jobs:
           wget --retry-connrefused --waitretry=2 --tries=5 -O godot.zip \
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
           unzip -q godot.zip
-          sudo install -m 0755 Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
+          sudo install -m 0755 "Godot_v${GODOT_VERSION}_linux.x86_64" /usr/local/bin/godot
           wget --retry-connrefused --waitretry=2 --tries=5 -O templates.tpz \
             "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
           mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
@@ -76,10 +72,10 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Godot project: $PROJECT_DIR"
 
-      - name: Configure Godot Android SDK paths
+      - name: Configure Godot Android SDK paths and debug keystore
         shell: bash
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
