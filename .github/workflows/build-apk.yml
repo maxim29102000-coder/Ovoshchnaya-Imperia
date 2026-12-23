@@ -24,7 +24,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # IMPORTANT: v4 no longer requests the removed Android SDK "tools" package.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
@@ -54,55 +53,59 @@ jobs:
           cp -a "$RUNNER_TEMP/godot-templates/templates/." \
             "$HOME/.local/share/godot/export_templates/4.3.stable/"
           godot --version
+
       - name: Extract game project
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/game"
           FOUND=0
-
           while IFS= read -r -d '' archive; do
-            echo "Checking: $archive"
-            if unzip -Z1 "$archive" | grep -q 'project.godot$'; then
+            echo "Checking archive: $archive"
+            if unzip -Z1 "$archive" | grep -Eq '(^|/)project\.godot$'; then
               unzip -oq "$archive" -d "$RUNNER_TEMP/game"
               FOUND=1
               break
             fi
-          done < <(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*.zip' -print0)
-
+          done < <(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -iname '*.zip' \
+            -not -path '*/.git/*' -print0)
           if [ "$FOUND" -ne 1 ]; then
-            echo "ERROR: ZIP containing project.godot not found"
+            echo "ERROR: No ZIP containing project.godot was found."
+            find "$GITHUB_WORKSPACE" -maxdepth 3 -type f -not -path '*/.git/*' -print
             exit 1
           fi
+          echo "Extracted files:"
+          find "$RUNNER_TEMP/game" -maxdepth 5 -type f | head -150
+
       - name: Locate Godot project
         id: project
         shell: bash
         run: |
           set -euo pipefail
-          PROJECT_FILE="$(find "$GITHUB_WORKSPACE" -type f -name project.godot \
+          PROJECT_FILE="$(find "$RUNNER_TEMP/game" -type f -name project.godot \
             -not -path '*/.godot/*' -print -quit)"
           if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: project.godot was not found. Extract the game project into the repository."
-            find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -print | head -200
+            echo "ERROR: project.godot was not found inside the extracted game folder."
+            find "$RUNNER_TEMP/game" -maxdepth 6 -type f -print | head -200
             exit 1
           fi
           PROJECT_DIR="$(dirname "$PROJECT_FILE")"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Godot project: $PROJECT_DIR"
+          echo "Found Godot project: $PROJECT_DIR"
 
       - name: Configure Godot Android SDK paths and debug keystore
         shell: bash
         run: |
           set -euxo pipefail
           mkdir -p "$HOME/.config/godot"
-          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF2
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
           export/android/android_sdk_path = "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           export/android/java_sdk_path = "${JAVA_HOME}"
-          EOF
+          EOF2
           keytool -genkeypair -v \
             -keystore "$RUNNER_TEMP/debug.keystore" \
             -storepass android \
@@ -115,7 +118,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
+          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF2
           [preset.0]
           name="Android"
           platform="Android"
@@ -149,7 +152,7 @@ jobs:
           keystore/debug="$RUNNER_TEMP/debug.keystore"
           keystore/debug_user="androiddebugkey"
           keystore/debug_password="android"
-          EOF
+          EOF2
           mkdir -p "$PROJECT_DIR/build"
 
       - name: Import Godot project and check scripts
